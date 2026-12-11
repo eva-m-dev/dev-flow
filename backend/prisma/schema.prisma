@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum ProjectRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum TaskStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  PROJECT_INVITATION
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+enum Theme {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
+model RateLimitBucket {
+  key     String   @id
+  hits    Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+model User {
+  id                 String               @id @default(cuid())
+  email              String               @unique @db.VarChar(254)
+  name               String               @db.VarChar(100)
+  passwordHash       String
+  avatarUrl          String?
+  theme              Theme                @default(SYSTEM)
+  emailNotifications Boolean              @default(true)
+  taskAssignmentNotifications Boolean     @default(true)
+  authVersion        Int                  @default(0)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  createdProjects    Project[]            @relation("ProjectCreator")
+  memberships        ProjectMember[]
+  createdTasks       Task[]               @relation("TaskCreator")
+  assignedTasks      Task[]               @relation("TaskAssignee")
+  comments           TaskComment[]
+  notifications      Notification[]
+  sentInvitations    Invitation[]
+  activities         ActivityLog[]
+  sessions           Session[]
+  passwordResets     PasswordResetToken[]
+}
+
+model Session {
+  id            String         @id @default(cuid())
+  userId        String
+  authVersion   Int
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  sessionId String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  session   Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@index([expiresAt])
+}
+
+model Project {
+  id            String          @id @default(cuid())
+  name          String          @db.VarChar(120)
+  description   String          @default("") @db.Text
+  status        ProjectStatus   @default(PLANNING)
+  deadline      DateTime?
+  createdById   String
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  createdBy     User            @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  members       ProjectMember[]
+  tasks         Task[]
+  invitations   Invitation[]
+  activities    ActivityLog[]
+  notifications Notification[]
+
+  @@index([createdById])
+  @@index([status, updatedAt])
+  @@index([deadline])
+}
+
+model ProjectMember {
+  id        String      @id @default(cuid())
+  projectId String
+  userId    String
+  role      ProjectRole @default(MEMBER)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId, role])
+}
+
+model Task {
+  id            String         @id @default(cuid())
+  title         String         @db.VarChar(200)
+  description   String         @default("") @db.Text
+  status        TaskStatus     @default(BACKLOG)
+  priority      TaskPriority   @default(MEDIUM)
+  position      Int            @default(0)
+  deadline      DateTime?
+  completedAt   DateTime?
+  projectId     String
+  createdById   String
+  assigneeId    String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy     User           @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignee      User?          @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  comments      TaskComment[]
+  notifications Notification[]
+
+  @@index([projectId, status, position])
+  @@index([projectId, priority])
+  @@index([assigneeId, status])
+  @@index([createdById])
+  @@index([deadline, status])
+}
+
+model TaskComment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  taskId    String
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([taskId, createdAt])
+  @@index([authorId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  projectId String?
+  taskId    String?
+  type      NotificationType
+  title     String           @db.VarChar(200)
+  message   String           @db.Text
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project   Project?         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task      Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([projectId])
+  @@index([taskId])
+}
+
+model Invitation {
+  id          String           @id @default(cuid())
+  email       String           @db.VarChar(254)
+  projectId   String
+  invitedById String
+  role        ProjectRole      @default(MEMBER)
+  tokenHash   String           @unique
+  status      InvitationStatus @default(PENDING)
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  invitedBy   User             @relation(fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@unique([projectId, email])
+  @@index([email, status])
+  @@index([invitedById])
+  @@index([expiresAt])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  projectId String
+  actorId   String?
+  action    String   @db.VarChar(100)
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
+  @@index([actorId])
+}
